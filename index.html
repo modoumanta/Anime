@@ -12,16 +12,20 @@ header{position:sticky;top:0;z-index:5;background:#151821;padding:12px 16px;disp
 h1{font-size:20px;color:#ff7a3d;margin-right:auto}
 input,select{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #333a4a;background:#0d0f14;color:#e8e8ef}
 #q{flex:1 1 220px}
+nav{display:flex;gap:6px;flex-wrap:wrap;width:100%}
 button{font:inherit;cursor:pointer;border:0;border-radius:8px}
 .tab{background:#252a36;color:#e8e8ef;padding:8px 12px}
 .tab.on{background:#ff7a3d;color:#fff}
 main{padding:16px;max-width:1300px;margin:auto}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:14px}
+.day{font-size:17px;margin:22px 0 10px;color:#ff7a3d}
+.day:first-child{margin-top:0}
 .card{cursor:pointer;position:relative}
 .card img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;display:block;background:#252a36;transition:transform .15s}
 .card:hover img{transform:scale(1.03)}
 .card .t{font-size:13px;font-weight:600;margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .card .s{font-size:11px;color:#889;margin-top:2px}
+.card .n{font-size:11px;color:#ff9a66;margin-top:2px}
 .badge{position:absolute;top:6px;left:6px;background:#000b;font-size:11px;padding:2px 6px;border-radius:5px}
 .fav{position:absolute;top:6px;right:6px;color:#ff7a3d;font-size:16px}
 #more{display:block;margin:20px auto;padding:10px 20px;background:#252a36;color:#e8e8ef}
@@ -32,6 +36,7 @@ dialog::backdrop{background:#000c}
 .dh img{width:130px;border-radius:8px;align-self:flex-start}
 .dh h2{font-size:18px;margin-bottom:6px}
 .meta{font-size:13px;color:#99a;margin-bottom:8px}
+.next{font-size:14px;color:#ff9a66;margin-bottom:8px;font-weight:600}
 .genres span{display:inline-block;font-size:11px;background:#252a36;padding:3px 7px;border-radius:5px;margin:0 4px 4px 0}
 .desc{padding:0 18px;font-size:14px;line-height:1.5;color:#ccd}
 .watch{padding:16px 18px}
@@ -55,7 +60,13 @@ dialog::backdrop{background:#000c}
     <option value="POPULARITY_DESC">Populaires</option><option value="TRENDING_DESC">Tendances</option>
     <option value="SCORE_DESC">Mieux notés</option><option value="START_DATE_DESC">Plus récents</option>
   </select>
-  <button class="tab" id="favBtn">♥ Ma liste</button>
+  <nav id="tabs">
+    <button class="tab on" data-m="cat">Catalogue</button>
+    <button class="tab" data-m="season">Cette saison</button>
+    <button class="tab" data-m="plan">Planning de la semaine</button>
+    <button class="tab" data-m="soon">Bientôt</button>
+    <button class="tab" data-m="fav">♥ Ma liste</button>
+  </nav>
 </header>
 <main>
   <div class="grid" id="grid"></div>
@@ -67,33 +78,49 @@ dialog::backdrop{background:#000c}
 <script>
 const G={Action:'Action',Adventure:'Aventure',Comedy:'Comédie',Drama:'Drame',Fantasy:'Fantasy',Horror:'Horreur','Mahou Shoujo':'Magical girl',Mecha:'Mecha',Music:'Musique',Mystery:'Mystère',Psychological:'Psychologique',Romance:'Romance','Sci-Fi':'Science-fiction','Slice of Life':'Tranche de vie',Sports:'Sport',Supernatural:'Surnaturel',Thriller:'Thriller'};
 const F={TV:'Série',TV_SHORT:'Série courte',MOVIE:'Film',OVA:'OAV',ONA:'ONA',SPECIAL:'Spécial',MUSIC:'Clip'};
+const S={FINISHED:'Terminé',RELEASING:'En cours de diffusion',NOT_YET_RELEASED:'À venir',CANCELLED:'Annulé',HIATUS:'En pause'};
+const SN={WINTER:'Hiver',SPRING:'Printemps',SUMMER:'Été',FALL:'Automne'};
 for(const k in G)genre.add(new Option(G[k],k));
 
-const QUERY=`query($page:Int,$search:String,$genre:String,$format:MediaFormat,$sort:[MediaSort],$ids:[Int]){
+const MF=`id isAdult title{romaji english} coverImage{large} format status episodes season seasonYear averageScore genres
+description(asHtml:false) startDate{year month day} nextAiringEpisode{episode airingAt} externalLinks{site url type language}`;
+const QUERY=`query($page:Int,$search:String,$genre:String,$format:MediaFormat,$sort:[MediaSort],$ids:[Int],$season:MediaSeason,$seasonYear:Int,$status:MediaStatus){
 Page(page:$page,perPage:30){pageInfo{hasNextPage}
-media(type:ANIME,isAdult:false,search:$search,genre:$genre,format:$format,sort:$sort,id_in:$ids){
-id title{romaji english} coverImage{large} format episodes seasonYear averageScore genres description(asHtml:false)
-externalLinks{site url type language}}}}`;
+media(type:ANIME,isAdult:false,search:$search,genre:$genre,format:$format,sort:$sort,id_in:$ids,season:$season,seasonYear:$seasonYear,status:$status){${MF}}}}`;
+const PLAN=`query($page:Int,$a:Int,$b:Int){Page(page:$page,perPage:50){pageInfo{hasNextPage}
+airingSchedules(airingAt_greater:$a,airingAt_lesser:$b,sort:TIME){episode airingAt media{${MF}}}}}`;
 
-let page=1,items=[],favMode=false,loading=false;
+let page=1,items=[],mode='cat',loading=false;
 let favs=[];try{favs=JSON.parse(localStorage.getItem('anicat_favs'))||[]}catch(e){}
 const saveFavs=()=>{try{localStorage.setItem('anicat_favs',JSON.stringify(favs))}catch(e){}};
-const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const title=a=>a.title.english||a.title.romaji;
+const fmtDT=t=>new Date(t*1000).toLocaleString('fr-FR',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+const fmtH=t=>new Date(t*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+const fmtD=d=>d&&d.year?(d.day&&d.month?new Date(d.year,d.month-1,d.day).toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'}):d.month?new Date(d.year,d.month-1).toLocaleDateString('fr-FR',{month:'long',year:'numeric'}):d.year):'';
+function curSeason(){const d=new Date(),m=d.getMonth()+1,y=d.getFullYear();
+  return m===12?['WINTER',y+1]:m<=2?['WINTER',y]:m<=5?['SPRING',y]:m<=8?['SUMMER',y]:['FALL',y]}
+
+async function gql(query,variables){
+  const r=await fetch('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({query,variables})});
+  if(r.status===429)throw new Error('Trop de requêtes, réessaie dans une minute.');
+  const j=await r.json();if(j.errors)throw new Error(j.errors[0].message);return j.data.Page;
+}
 
 async function load(reset){
-  if(loading)return;loading=true;
-  if(reset){page=1;items=[];grid.innerHTML=''}
+  if(loading)return;
+  if(mode==='plan')return loadPlan();
+  loading=true;
+  if(reset){page=1;items=[];grid.innerHTML='';grid.className='grid'}
   msg.textContent='Chargement…';more.style.display='none';
   const s=q.value.trim();
   const v={page,sort:[s?'SEARCH_MATCH':sort.value]};
   if(s)v.search=s;if(genre.value)v.genre=genre.value;if(format.value)v.format=format.value;
-  if(favMode){if(!favs.length){msg.textContent='Ta liste est vide. Ouvre un titre et clique sur ♥.';loading=false;return}v.ids=favs;v.sort=['POPULARITY_DESC']}
+  if(mode==='season'){const[se,y]=curSeason();v.season=se;v.seasonYear=y}
+  if(mode==='soon'){v.status='NOT_YET_RELEASED'}
+  if(mode==='fav'){if(!favs.length){msg.textContent='Ta liste est vide. Ouvre un titre et clique sur ♥.';loading=false;return}v.ids=favs}
   try{
-    const r=await fetch('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({query:QUERY,variables:v})});
-    if(r.status===429)throw new Error('Trop de requêtes, réessaie dans une minute.');
-    const j=await r.json();if(j.errors)throw new Error(j.errors[0].message);
-    const p=j.data.Page;
+    const p=await gql(QUERY,v);
     const start=items.length;items.push(...p.media);
     grid.insertAdjacentHTML('beforeend',p.media.map((a,i)=>card(a,start+i)).join(''));
     msg.textContent=items.length?'':'Aucun résultat.';
@@ -101,23 +128,54 @@ async function load(reset){
   }catch(e){msg.textContent='Erreur : '+e.message}
   loading=false;
 }
-function card(a,i){
-  return `<div class="card" onclick="openD(${i})"><span class="badge">${F[a.format]||''}</span>${favs.includes(a.id)?'<span class="fav">♥</span>':''}
-  <img loading="lazy" src="${a.coverImage.large}" alt=""><div class="t">${esc(title(a))}</div>
-  <div class="s">${a.seasonYear||''}${a.averageScore?' · ★ '+a.averageScore/10:''}</div></div>`;
+
+async function loadPlan(){
+  loading=true;items=[];grid.innerHTML='';grid.className='';more.style.display='none';
+  msg.textContent='Chargement du planning…';
+  const d=new Date();d.setHours(0,0,0,0);
+  const a=Math.floor(d/1000),b=a+7*86400;
+  try{
+    let all=[],p=1,more_=true;
+    while(more_&&p<=6){const r=await gql(PLAN,{page:p,a,b});all.push(...r.airingSchedules);more_=r.pageInfo.hasNextPage;p++}
+    all=all.filter(x=>x.media&&!x.media.isAdult);
+    const days={};
+    all.forEach(x=>{const k=new Date(x.airingAt*1000).toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});(days[k]=days[k]||[]).push(x)});
+    let html='';
+    for(const k in days){
+      html+=`<h2 class="day">${k[0].toUpperCase()+k.slice(1)}</h2><div class="grid">`+
+        days[k].map(x=>{items.push(x.media);return card(x.media,items.length-1,`Ép. ${x.episode} · ${fmtH(x.airingAt)}`)}).join('')+'</div>';
+    }
+    grid.innerHTML=html;
+    msg.textContent=all.length?'Heures de diffusion au Japon, converties à ton heure. La sortie en France (Crunchyroll, ADN…) arrive souvent le même jour, parfois un peu plus tard.':'Aucun épisode prévu.';
+  }catch(e){msg.textContent='Erreur : '+e.message}
+  loading=false;
 }
+
+function card(a,i,extra){
+  const n=extra||(a.nextAiringEpisode?`Ép. ${a.nextAiringEpisode.episode} · ${fmtDT(a.nextAiringEpisode.airingAt)}`:(a.status==='NOT_YET_RELEASED'&&fmtD(a.startDate)?'Sortie : '+fmtD(a.startDate):''));
+  return `<div class="card" onclick="openD(${i})"><span class="badge">${F[a.format]||''}</span>${favs.includes(a.id)?'<span class="fav">♥</span>':''}
+  <img loading="lazy" src="${esc(a.coverImage.large)}" alt=""><div class="t">${esc(title(a))}</div>
+  <div class="s">${a.seasonYear||''}${a.averageScore?' · ★ '+a.averageScore/10:''}</div>${n?`<div class="n">${esc(n)}</div>`:''}</div>`;
+}
+
 function openD(i){
   const a=items[i],t=title(a),enc=encodeURIComponent(t);
   const st=(a.externalLinks||[]).filter(l=>l.type==='STREAMING');
   const desc=(a.description||'Pas de résumé.').replace(/<[^>]+>/g,'');
   const fav=favs.includes(a.id);
-  dlg.innerHTML=`<div class="dh"><img src="${a.coverImage.large}" alt=""><div>
-    <h2>${esc(t)}</h2><div class="meta">${F[a.format]||''}${a.episodes?' · '+a.episodes+' ép.':''}${a.seasonYear?' · '+a.seasonYear:''}${a.averageScore?' · ★ '+a.averageScore/10:''}</div>
-    <div class="genres">${a.genres.map(g=>`<span>${G[g]||g}</span>`).join('')}</div></div></div>
+  let next='';
+  if(a.nextAiringEpisode)next=`Prochain épisode (${a.nextAiringEpisode.episode}) : ${fmtDT(a.nextAiringEpisode.airingAt)}`;
+  else if(a.status==='NOT_YET_RELEASED')next='Sortie prévue : '+(fmtD(a.startDate)||'date non annoncée');
+  dlg.innerHTML=`<div class="dh"><img src="${esc(a.coverImage.large)}" alt=""><div>
+    <h2>${esc(t)}</h2>
+    <div class="meta">${F[a.format]||''} · ${S[a.status]||''}${a.episodes?' · '+a.episodes+' ép.':''}${a.season?' · '+SN[a.season]+' '+a.seasonYear:''}${a.averageScore?' · ★ '+a.averageScore/10:''}</div>
+    ${next?`<div class="next">${esc(next)}</div>`:''}
+    ${a.startDate&&a.startDate.year?`<div class="meta">Début : ${esc(fmtD(a.startDate))}</div>`:''}
+    <div class="genres">${a.genres.map(g=>`<span>${esc(G[g]||g)}</span>`).join('')}</div></div></div>
     <p class="desc">${esc(desc)}</p>
     <div class="watch">
       <h3>Où regarder (officiel)</h3>
-      ${st.length?st.map(l=>`<a href="${l.url}" target="_blank" rel="noopener">${esc(l.site)}${l.language?' ('+esc(l.language)+')':''}</a>`).join(''):'<p class="meta">Aucune plateforme référencée pour ce titre.</p>'}
+      ${st.length?st.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.site)}${l.language?' ('+esc(l.language)+')':''}</a>`).join(''):'<p class="meta">Aucune plateforme référencée pour ce titre.</p>'}
       <h3>Chercher sur</h3>
       <a class="alt" target="_blank" href="https://www.crunchyroll.com/fr/search?q=${enc}">Crunchyroll</a>
       <a class="alt" target="_blank" href="https://animationdigitalnetwork.com/video?q=${enc}">ADN</a>
@@ -129,13 +187,13 @@ function openD(i){
   dlg.showModal();
 }
 function toggleFav(id){
-  const k=favs.indexOf(id);k>=0?favs.splice(k,1):favs.push(id);saveFavs();dlg.close();
-  grid.innerHTML=items.map(card).join('');if(favMode)load(true);
+  const k=favs.indexOf(id);k>=0?favs.splice(k,1):favs.push(id);saveFavs();dlg.close();load(true);
 }
 let to;q.oninput=()=>{clearTimeout(to);to=setTimeout(()=>load(true),400)};
 genre.onchange=format.onchange=sort.onchange=()=>load(true);
 more.onclick=()=>load();
-favBtn.onclick=()=>{favMode=!favMode;favBtn.classList.toggle('on',favMode);load(true)};
+tabs.onclick=e=>{const b=e.target.closest('.tab');if(!b)return;mode=b.dataset.m;
+  tabs.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));load(true)};
 dlg.onclick=e=>{if(e.target===dlg)dlg.close()};
 load(true);
 </script>
