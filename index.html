@@ -45,6 +45,27 @@ dialog::backdrop{background:#000c}
 .watch a.alt{background:#252a36;color:#e8e8ef}
 .foot{display:flex;justify-content:space-between;padding:0 18px 18px}
 .ghost{background:#252a36;color:#e8e8ef;padding:8px 14px}
+.btn{background:#ff7a3d;color:#fff;padding:8px 14px;font-weight:600}
+.play{padding:0 18px 6px}.play h3{font-size:15px;margin:6px 0 8px}
+.pl{display:flex;gap:10px;align-items:center;background:#0d0f14;border-radius:8px;padding:6px;margin-bottom:6px;cursor:pointer;font-size:13px}
+.pl img{width:110px;aspect-ratio:16/9;object-fit:cover;border-radius:6px}
+#pv{position:fixed;inset:0;background:#000;z-index:20;display:none;flex-direction:column}
+#pv.on{display:flex}
+#pvTop{display:flex;align-items:center;gap:10px;padding:10px 14px;background:#0d0f14}
+#pvTop h3{flex:1;font-size:15px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#pvBox{position:relative;flex:1;min-height:0}
+#pvBox iframe,#pvBox>div{position:absolute;inset:0;width:100%;height:100%}
+#ctl{background:#0d0f14;padding:10px 14px}
+#seek{width:100%;accent-color:#ff7a3d;padding:0;border:0}
+.cr{display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap}
+.cr button{background:#252a36;color:#fff;padding:8px 12px;min-width:44px;min-height:40px}
+#bPlay{background:#ff7a3d}
+#tm{font-size:13px;color:#aab;margin-right:auto}
+#vol{width:90px;accent-color:#ff7a3d;padding:0;border:0}
+#eps{display:flex;gap:8px;overflow-x:auto;padding:8px 14px 14px;background:#0d0f14}
+.ep{flex:none;width:150px;cursor:pointer;font-size:12px;color:#ccd}
+.ep img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;display:block;background:#252a36;margin-bottom:4px}
+.ep.on{color:#ff7a3d}.ep.on img{outline:2px solid #ff7a3d}
 </style>
 </head>
 <body>
@@ -74,6 +95,20 @@ dialog::backdrop{background:#000c}
   <button id="more" style="display:none">Charger plus</button>
 </main>
 <dialog id="dlg"></dialog>
+
+<div id="pv">
+  <div id="pvTop"><button class="ghost" id="pvX">← Fermer</button><h3 id="pvT"></h3></div>
+  <div id="pvBox"><div id="yt"></div><div id="tap"></div></div>
+  <div id="ctl">
+    <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position">
+    <div class="cr">
+      <button id="bPrev" title="Épisode précédent">⏮</button><button id="b10">−10s</button><button id="bPlay">▶</button><button id="f10">+10s</button><button id="bNext" title="Épisode suivant">⏭</button>
+      <span id="tm">0:00 / 0:00</span>
+      <input type="range" id="vol" min="0" max="100" value="100" aria-label="Volume"><button id="bFs" title="Plein écran">⛶</button>
+    </div>
+  </div>
+  <div id="eps"></div>
+</div>
 
 <script>
 const G={Action:'Action',Adventure:'Aventure',Comedy:'Comédie',Drama:'Drame',Fantasy:'Fantasy',Horror:'Horreur','Mahou Shoujo':'Magical girl',Mecha:'Mecha',Music:'Musique',Mystery:'Mystère',Psychological:'Psychologique',Romance:'Romance','Sci-Fi':'Science-fiction','Slice of Life':'Tranche de vie',Sports:'Sport',Supernatural:'Surnaturel',Thriller:'Thriller'};
@@ -173,6 +208,7 @@ function openD(i){
     ${a.startDate&&a.startDate.year?`<div class="meta">Début : ${esc(fmtD(a.startDate))}</div>`:''}
     <div class="genres">${a.genres.map(g=>`<span>${esc(G[g]||g)}</span>`).join('')}</div></div></div>
     <p class="desc">${esc(desc)}</p>
+    <div class="play"><h3>▶ Regarder ici (épisodes gratuits officiels)</h3><div id="wbox"></div></div>
     <div class="watch">
       <h3>Où regarder (officiel)</h3>
       ${st.length?st.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.site)}${l.language?' ('+esc(l.language)+')':''}</a>`).join(''):'<p class="meta">Aucune plateforme référencée pour ce titre.</p>'}
@@ -184,8 +220,91 @@ function openD(i){
       <a class="alt" target="_blank" href="https://www.youtube.com/results?search_query=${enc}+Muse+Asia+OR+Ani-One">YouTube officiel</a>
     </div>
     <div class="foot"><button class="ghost" onclick="toggleFav(${a.id})">${fav?'♥ Retirer de ma liste':'♡ Ajouter à ma liste'}</button><button class="ghost" onclick="dlg.close()">Fermer</button></div>`;
-  dlg.showModal();
+  dlg.showModal();curA=a;findEps(a);
 }
+
+/* ===== Lecteur ===== */
+let curA=null,P=null,cur=null,eps=[],timer=null,seeking=false,ytReady=null;
+let watch={};try{watch=JSON.parse(localStorage.getItem('anicat_watch'))||{}}catch(e){}
+const saveW=()=>{try{localStorage.setItem('anicat_watch',JSON.stringify(watch))}catch(e){}};
+let key='';try{key=localStorage.getItem('anicat_ytkey')||''}catch(e){}
+const OFF=/muse asia|ani-one|crunchyroll|anime ?log|tms|toei|gundam|aniplex|kadokawa|bandai|pony canyon|anime ?ch/i;
+async function yt(path,p){p.key=key;const r=await fetch('https://www.googleapis.com/youtube/v3/'+path+'?'+new URLSearchParams(p));const j=await r.json();if(j.error)throw new Error(j.error.message);return j}
+
+async function findEps(a){
+  const box=document.getElementById('wbox');if(!box)return;
+  const w=watch[a.id];let h='';
+  if(w&&w.pl)h+=`<p style="margin-bottom:8px"><button class="btn" onclick="startPl('${esc(w.pl)}')">▶ Reprendre (épisode ${(w.idx||0)+1})</button></p>`;
+  if(key){
+    box.innerHTML=h+'<p class="meta">Recherche des épisodes officiels…</p>';
+    try{
+      const j=await yt('search',{part:'snippet',type:'playlist',maxResults:20,q:title(a)});
+      if(curA!==a)return;
+      const pls=j.items.filter(x=>OFF.test(x.snippet.channelTitle));
+      h+=pls.length?pls.map(x=>`<div class="pl" onclick="startPl('${esc(x.id.playlistId)}')"><img src="${esc(x.snippet.thumbnails?.medium?.url||'')}" alt=""><div><b>${esc(x.snippet.title)}</b><br><span class="meta">${esc(x.snippet.channelTitle)}</span></div></div>`).join('')
+        :'<p class="meta">Aucun épisode gratuit officiel trouvé sur YouTube pour ce titre.</p>';
+    }catch(e){h+=`<p class="meta">Erreur YouTube : ${esc(e.message)}</p>`}
+  }else h+='<p class="meta">Ajoute ta clé YouTube pour trouver les épisodes automatiquement, ou colle un lien de playlist officielle.</p>';
+  h+=`<p style="margin-top:8px"><button class="ghost" onclick="pastePl()">Coller un lien de playlist</button> <button class="ghost" onclick="setKey()">⚙ Clé YouTube</button></p>`;
+  if(curA===a)box.innerHTML=h;
+}
+function setKey(){const k=prompt('Colle ta clé API YouTube :',key);if(k===null)return;key=k.trim();try{localStorage.setItem('anicat_ytkey',key)}catch(e){}if(curA)findEps(curA)}
+function pastePl(){const u=prompt('Lien de la playlist YouTube officielle :');if(!u)return;
+  let pl=null;try{pl=new URL(u.trim()).searchParams.get('list')}catch(e){}
+  pl?startPl(pl):alert('Lien invalide : il doit contenir « list= ».')}
+
+function loadYT(){return ytReady||(ytReady=new Promise(r=>{window.onYouTubeIframeAPIReady=r;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s)}))}
+
+async function startPl(pl){
+  const a=curA;dlg.close();
+  const w=watch[a.id]&&watch[a.id].pl===pl?watch[a.id]:{pl,idx:0,t:0};
+  cur={id:a.id,pl,idx:w.idx||0,t:w.t||0};watch[a.id]=cur;saveW();
+  pvT.textContent=title(a);pv.classList.add('on');eps=[];renderEps();
+  if(key){try{let tok='',n=0;do{const j=await yt('playlistItems',{part:'snippet',playlistId:pl,maxResults:50,pageToken:tok});
+    j.items.forEach(x=>{const s=x.snippet;if(!/^(private|deleted) video$/i.test(s.title))eps.push({v:s.resourceId.videoId,t:s.title,th:s.thumbnails?.medium?.url})});tok=j.nextPageToken;n++}while(tok&&n<6)}catch(e){eps=[]}}
+  await loadYT();
+  if(P){P.destroy();P=null}
+  pvBox.innerHTML='<div id="yt"></div><div id="tap"></div>';tap.onclick=togglePlay;
+  const pv_={controls:0,rel:0,modestbranding:1,playsinline:1,iv_load_policy:3,disablekb:1,fs:0};
+  if(!eps.length){pv_.listType='playlist';pv_.list=pl;pv_.index=cur.idx;pv_.start=Math.floor(cur.t)}
+  P=new YT.Player('yt',{playerVars:pv_,events:{
+    onReady:()=>{
+      if(eps.length)P.loadPlaylist(eps.map(e=>e.v),Math.min(cur.idx,eps.length-1),Math.floor(cur.t));
+      else{const tryList=(k)=>{const l=P.getPlaylist&&P.getPlaylist();if(l&&l.length){eps=l.map((v,i)=>({v,t:'Épisode '+(i+1)}));renderEps()}else if(k<10)setTimeout(()=>tryList(k+1),500)};tryList(0)}
+      P.setVolume(+vol.value);renderEps();
+    },
+    onStateChange:e=>{bPlay.textContent=e.data===1?'⏸':'▶';
+      const i=P.getPlaylistIndex?P.getPlaylistIndex():-1;
+      if(i>=0&&i!==cur.idx){cur.idx=i;cur.t=0;saveW();renderEps()}}
+  }});
+  clearInterval(timer);timer=setInterval(tickP,500);
+}
+function renderEps(){
+  eps_el().innerHTML=eps.map((e,i)=>`<div class="ep${i===cur.idx?' on':''}" onclick="P&&P.playVideoAt(${i})"><img loading="lazy" src="${esc(e.th||'https://img.youtube.com/vi/'+e.v+'/mqdefault.jpg')}" alt="">${esc(e.t)}</div>`).join('');
+  const on=eps_el().querySelector('.ep.on');on&&on.scrollIntoView({inline:'center',block:'nearest'});
+}
+const eps_el=()=>document.getElementById('eps');
+const fmt=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`};
+let lastSave=0;
+function tickP(){
+  if(!P||!P.getCurrentTime)return;
+  const t=P.getCurrentTime(),d=P.getDuration()||0;
+  if(!seeking&&d)seek.value=t/d*1000;
+  tm.textContent=fmt(t)+' / '+fmt(d);
+  if(t>1&&Date.now()-lastSave>4000){cur.t=t;saveW();lastSave=Date.now()}
+}
+function togglePlay(){if(!P)return;P.getPlayerState()===1?P.pauseVideo():P.playVideo()}
+function skip(s){if(P)P.seekTo(Math.max(0,P.getCurrentTime()+s),true)}
+function closeP(){if(P&&P.getCurrentTime){cur.t=P.getCurrentTime();saveW();P.destroy();P=null}clearInterval(timer);pv.classList.remove('on');if(document.fullscreenElement)document.exitFullscreen()}
+bPlay.onclick=togglePlay;b10.onclick=()=>skip(-10);f10.onclick=()=>skip(10);
+bPrev.onclick=()=>P&&P.previousVideo();bNext.onclick=()=>P&&P.nextVideo();
+seek.oninput=()=>seeking=true;
+seek.onchange=()=>{seeking=false;if(P)P.seekTo(seek.value/1000*(P.getDuration()||0),true)};
+vol.oninput=()=>{if(P){P.unMute();P.setVolume(+vol.value)}};
+bFs.onclick=()=>{try{document.fullscreenElement?document.exitFullscreen():pv.requestFullscreen()}catch(e){}};
+pvX.onclick=closeP;
+document.addEventListener('keydown',e=>{if(!pv.classList.contains('on'))return;
+  if(e.key===' '){e.preventDefault();togglePlay()}else if(e.key==='ArrowRight')skip(10);else if(e.key==='ArrowLeft')skip(-10);else if(e.key==='Escape')closeP()});
 function toggleFav(id){
   const k=favs.indexOf(id);k>=0?favs.splice(k,1):favs.push(id);saveFavs();dlg.close();load(true);
 }
