@@ -263,8 +263,8 @@ async function findEps(a){
     if(curA!==a)return;
     h+=pls.length?pls.map(x=>`<div class="pl" onclick="startPl('${esc(x.id)}')"><img src="${esc(x.th||'')}" alt=""><div><b>${esc(x.t)}</b><br><span class="meta">${esc(x.ch)}</span></div></div>`).join('')
       :'<p class="meta">Aucun épisode gratuit officiel trouvé pour ce titre.</p>';
-  }catch(e){h+=`<p class="meta">Recherche impossible : ${esc(e.message)}</p>`}
-  h+=`<p style="margin-top:8px"><button class="ghost" onclick="pastePl()">Coller un lien de playlist</button> <button class="ghost" onclick="setKey()">⚙ Clé YouTube</button></p>`;
+  }catch(e){h+=`<p class="meta">Recherche impossible : ${esc(e.message)}</p><p style="margin-top:6px"><button class="ghost" onclick="setKey()">Utiliser une clé YouTube à la place</button></p>`}
+  h+=`<p style="margin-top:8px"><button class="ghost" onclick="pastePl()">Coller un lien de playlist</button></p>`;
   if(curA===a)box.innerHTML=h;
 }
 function setKey(){const k=prompt('Colle ta clé API YouTube :',key);if(k===null)return;key=k.trim();try{localStorage.setItem('anicat_ytkey',key)}catch(e){}if(curA)findEps(curA)}
