@@ -231,20 +231,39 @@ let key='';try{key=localStorage.getItem('anicat_ytkey')||''}catch(e){}
 const OFF=/muse asia|ani-one|crunchyroll|anime ?log|tms|toei|gundam|aniplex|kadokawa|bandai|pony canyon|anime ?ch/i;
 async function yt(path,p){p.key=key;const r=await fetch('https://www.googleapis.com/youtube/v3/'+path+'?'+new URLSearchParams(p));const j=await r.json();if(j.error)throw new Error(j.error.message);return j}
 
+const PIPED=['https://pipedapi.kavin.rocks','https://pipedapi.adminforge.de','https://api.piped.private.coffee'];
+const INV=['https://inv.nadeko.net','https://invidious.nerdvpn.de','https://yewtu.be'];
+async function tryAll(list,path){for(const b of list){try{const r=await fetch(b+path,{signal:AbortSignal.timeout(8000)});if(r.ok)return await r.json()}catch(e){}}return null}
+async function searchPl(q){
+  if(key){const j=await yt('search',{part:'snippet',type:'playlist',maxResults:20,q});
+    return j.items.map(x=>({id:x.id.playlistId,t:x.snippet.title,ch:x.snippet.channelTitle,th:x.snippet.thumbnails?.medium?.url}))}
+  const e=encodeURIComponent(q);
+  let j=await tryAll(PIPED,'/search?filter=playlists&q='+e);
+  if(j&&j.items)return j.items.map(x=>({id:(x.url||'').split('list=')[1],t:x.name,ch:x.uploaderName,th:x.thumbnail})).filter(x=>x.id);
+  j=await tryAll(INV,'/api/v1/search?type=playlist&q='+e);
+  if(Array.isArray(j))return j.map(x=>({id:x.playlistId,t:x.title,ch:x.author,th:x.playlistThumbnail}));
+  throw new Error('serveurs indisponibles, réessaie plus tard');
+}
+async function listEps(pl){
+  const out=[];
+  if(key){let tok='',n=0;do{const j=await yt('playlistItems',{part:'snippet',playlistId:pl,maxResults:50,pageToken:tok});
+    j.items.forEach(x=>{const s=x.snippet;out.push({v:s.resourceId.videoId,t:s.title,th:s.thumbnails?.medium?.url})});tok=j.nextPageToken;n++}while(tok&&n<6)}
+  else{let j=await tryAll(PIPED,'/playlists/'+pl);
+    if(j&&j.relatedStreams)j.relatedStreams.forEach(s=>out.push({v:(s.url||'').split('v=')[1],t:s.title,th:s.thumbnail}));
+    else{j=await tryAll(INV,'/api/v1/playlists/'+pl);if(j&&j.videos)j.videos.forEach(s=>out.push({v:s.videoId,t:s.title}))}}
+  return out.filter(x=>x.v&&!/^(private|deleted) video$/i.test(x.t||''));
+}
 async function findEps(a){
   const box=document.getElementById('wbox');if(!box)return;
   const w=watch[a.id];let h='';
   if(w&&w.pl)h+=`<p style="margin-bottom:8px"><button class="btn" onclick="startPl('${esc(w.pl)}')">▶ Reprendre (épisode ${(w.idx||0)+1})</button></p>`;
-  if(key){
-    box.innerHTML=h+'<p class="meta">Recherche des épisodes officiels…</p>';
-    try{
-      const j=await yt('search',{part:'snippet',type:'playlist',maxResults:20,q:title(a)});
-      if(curA!==a)return;
-      const pls=j.items.filter(x=>OFF.test(x.snippet.channelTitle));
-      h+=pls.length?pls.map(x=>`<div class="pl" onclick="startPl('${esc(x.id.playlistId)}')"><img src="${esc(x.snippet.thumbnails?.medium?.url||'')}" alt=""><div><b>${esc(x.snippet.title)}</b><br><span class="meta">${esc(x.snippet.channelTitle)}</span></div></div>`).join('')
-        :'<p class="meta">Aucun épisode gratuit officiel trouvé sur YouTube pour ce titre.</p>';
-    }catch(e){h+=`<p class="meta">Erreur YouTube : ${esc(e.message)}</p>`}
-  }else h+='<p class="meta">Ajoute ta clé YouTube pour trouver les épisodes automatiquement, ou colle un lien de playlist officielle.</p>';
+  box.innerHTML=h+'<p class="meta">Recherche des épisodes officiels…</p>';
+  try{
+    const pls=(await searchPl(title(a))).filter(x=>OFF.test(x.ch||''));
+    if(curA!==a)return;
+    h+=pls.length?pls.map(x=>`<div class="pl" onclick="startPl('${esc(x.id)}')"><img src="${esc(x.th||'')}" alt=""><div><b>${esc(x.t)}</b><br><span class="meta">${esc(x.ch)}</span></div></div>`).join('')
+      :'<p class="meta">Aucun épisode gratuit officiel trouvé pour ce titre.</p>';
+  }catch(e){h+=`<p class="meta">Recherche impossible : ${esc(e.message)}</p>`}
   h+=`<p style="margin-top:8px"><button class="ghost" onclick="pastePl()">Coller un lien de playlist</button> <button class="ghost" onclick="setKey()">⚙ Clé YouTube</button></p>`;
   if(curA===a)box.innerHTML=h;
 }
@@ -260,8 +279,7 @@ async function startPl(pl){
   const w=watch[a.id]&&watch[a.id].pl===pl?watch[a.id]:{pl,idx:0,t:0};
   cur={id:a.id,pl,idx:w.idx||0,t:w.t||0};watch[a.id]=cur;saveW();
   pvT.textContent=title(a);pv.classList.add('on');eps=[];renderEps();
-  if(key){try{let tok='',n=0;do{const j=await yt('playlistItems',{part:'snippet',playlistId:pl,maxResults:50,pageToken:tok});
-    j.items.forEach(x=>{const s=x.snippet;if(!/^(private|deleted) video$/i.test(s.title))eps.push({v:s.resourceId.videoId,t:s.title,th:s.thumbnails?.medium?.url})});tok=j.nextPageToken;n++}while(tok&&n<6)}catch(e){eps=[]}}
+  try{eps=await listEps(pl)}catch(e){eps=[]}
   await loadYT();
   if(P){P.destroy();P=null}
   pvBox.innerHTML='<div id="yt"></div><div id="tap"></div>';tap.onclick=togglePlay;
