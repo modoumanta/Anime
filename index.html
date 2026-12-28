@@ -66,6 +66,10 @@ dialog::backdrop{background:#000c}
 .ep{flex:none;width:150px;cursor:pointer;font-size:12px;color:#ccd}
 .ep img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;display:block;background:#252a36;margin-bottom:4px}
 .ep.on{color:#ff7a3d}.ep.on img{outline:2px solid #ff7a3d}
+#rd{position:fixed;inset:0;background:#000;z-index:20;display:none;flex-direction:column}#rd.on{display:flex}
+.rdTop{display:flex;gap:10px;align-items:center;padding:10px 14px;background:#0d0f14}.rdTop h3{font-size:15px;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#rdP{flex:1;overflow-y:auto}#rdP img{display:block;width:100%;max-width:900px;margin:0 auto}
+.note{background:#151821;border-radius:12px;padding:18px;max-width:600px}.note h3{margin-bottom:6px}.note input{width:100%}
 </style>
 </head>
 <body>
@@ -86,6 +90,8 @@ dialog::backdrop{background:#000c}
     <button class="tab" data-m="season">Cette saison</button>
     <button class="tab" data-m="plan">Planning de la semaine</button>
     <button class="tab" data-m="soon">Bientôt</button>
+    <button class="tab" data-m="manga">Mangas</button>
+    <button class="tab" data-m="read">📖 Lire un scan</button>
     <button class="tab" data-m="fav">♥ Ma liste</button>
   </nav>
 </header>
@@ -95,6 +101,7 @@ dialog::backdrop{background:#000c}
   <button id="more" style="display:none">Charger plus</button>
 </main>
 <dialog id="dlg"></dialog>
+<div id="rd"><div class="rdTop"><button class="ghost" id="rdX">← Fermer</button><h3 id="rdT"></h3></div><div id="rdP"></div></div>
 
 <div id="pv">
   <div id="pvTop"><button class="ghost" id="pvX">← Fermer</button><h3 id="pvT"></h3></div>
@@ -112,16 +119,16 @@ dialog::backdrop{background:#000c}
 
 <script>
 const G={Action:'Action',Adventure:'Aventure',Comedy:'Comédie',Drama:'Drame',Fantasy:'Fantasy',Horror:'Horreur','Mahou Shoujo':'Magical girl',Mecha:'Mecha',Music:'Musique',Mystery:'Mystère',Psychological:'Psychologique',Romance:'Romance','Sci-Fi':'Science-fiction','Slice of Life':'Tranche de vie',Sports:'Sport',Supernatural:'Surnaturel',Thriller:'Thriller'};
-const F={TV:'Série',TV_SHORT:'Série courte',MOVIE:'Film',OVA:'OAV',ONA:'ONA',SPECIAL:'Spécial',MUSIC:'Clip'};
+const F={TV:'Série',TV_SHORT:'Série courte',MOVIE:'Film',OVA:'OAV',ONA:'ONA',SPECIAL:'Spécial',MUSIC:'Clip',MANGA:'Manga',NOVEL:'Light novel',ONE_SHOT:'One shot'};
 const S={FINISHED:'Terminé',RELEASING:'En cours de diffusion',NOT_YET_RELEASED:'À venir',CANCELLED:'Annulé',HIATUS:'En pause'};
 const SN={WINTER:'Hiver',SPRING:'Printemps',SUMMER:'Été',FALL:'Automne'};
 for(const k in G)genre.add(new Option(G[k],k));
 
-const MF=`id isAdult title{romaji english} coverImage{large} format status episodes season seasonYear averageScore genres
+const MF=`id type chapters volumes isAdult title{romaji english} coverImage{large} format status episodes season seasonYear averageScore genres
 description(asHtml:false) startDate{year month day} nextAiringEpisode{episode airingAt} externalLinks{site url type language}`;
-const QUERY=`query($page:Int,$search:String,$genre:String,$format:MediaFormat,$sort:[MediaSort],$ids:[Int],$season:MediaSeason,$seasonYear:Int,$status:MediaStatus){
+const QUERY=`query($page:Int,$search:String,$genre:String,$format:MediaFormat,$sort:[MediaSort],$ids:[Int],$season:MediaSeason,$seasonYear:Int,$status:MediaStatus,$type:MediaType){
 Page(page:$page,perPage:30){pageInfo{hasNextPage}
-media(type:ANIME,isAdult:false,search:$search,genre:$genre,format:$format,sort:$sort,id_in:$ids,season:$season,seasonYear:$seasonYear,status:$status){${MF}}}}`;
+media(type:$type,isAdult:false,search:$search,genre:$genre,format:$format,sort:$sort,id_in:$ids,season:$season,seasonYear:$seasonYear,status:$status){${MF}}}}`;
 const PLAN=`query($page:Int,$a:Int,$b:Int){Page(page:$page,perPage:50){pageInfo{hasNextPage}
 airingSchedules(airingAt_greater:$a,airingAt_lesser:$b,sort:TIME){episode airingAt media{${MF}}}}}`;
 
@@ -144,13 +151,15 @@ async function gql(query,variables){
 
 async function load(reset){
   if(loading)return;
+  if(mode==='read')return showReader();
   if(mode==='plan')return loadPlan();
   loading=true;
   if(reset){page=1;items=[];grid.innerHTML='';grid.className='grid'}
   msg.textContent='Chargement…';more.style.display='none';
   const s=q.value.trim();
   const v={page,sort:[s?'SEARCH_MATCH':sort.value]};
-  if(s)v.search=s;if(genre.value)v.genre=genre.value;if(format.value)v.format=format.value;
+  if(s)v.search=s;if(genre.value)v.genre=genre.value;if(format.value&&mode!=='manga')v.format=format.value;
+  if(mode!=='fav')v.type=mode==='manga'?'MANGA':'ANIME';
   if(mode==='season'){const[se,y]=curSeason();v.season=se;v.seasonYear=y}
   if(mode==='soon'){v.status='NOT_YET_RELEASED'}
   if(mode==='fav'){if(!favs.length){msg.textContent='Ta liste est vide. Ouvre un titre et clique sur ♥.';loading=false;return}v.ids=favs}
@@ -195,7 +204,8 @@ function card(a,i,extra){
 
 function openD(i){
   const a=items[i],t=title(a),enc=encodeURIComponent(t);
-  const st=(a.externalLinks||[]).filter(l=>l.type==='STREAMING');
+  const M=a.type==='MANGA';
+  const st=(a.externalLinks||[]).filter(l=>M?l.type!=='SOCIAL'&&l.type!=='INFO':l.type==='STREAMING');
   const desc=(a.description||'Pas de résumé.').replace(/<[^>]+>/g,'');
   const fav=favs.includes(a.id);
   let next='';
@@ -203,24 +213,27 @@ function openD(i){
   else if(a.status==='NOT_YET_RELEASED')next='Sortie prévue : '+(fmtD(a.startDate)||'date non annoncée');
   dlg.innerHTML=`<div class="dh"><img src="${esc(a.coverImage.large)}" alt=""><div>
     <h2>${esc(t)}</h2>
-    <div class="meta">${F[a.format]||''} · ${S[a.status]||''}${a.episodes?' · '+a.episodes+' ép.':''}${a.season?' · '+SN[a.season]+' '+a.seasonYear:''}${a.averageScore?' · ★ '+a.averageScore/10:''}</div>
+    <div class="meta">${F[a.format]||''} · ${S[a.status]||''}${a.episodes?' · '+a.episodes+' ép.':''}${a.chapters?' · '+a.chapters+' ch.':''}${a.volumes?' · '+a.volumes+' tomes':''}${a.season?' · '+SN[a.season]+' '+a.seasonYear:''}${a.averageScore?' · ★ '+a.averageScore/10:''}</div>
     ${next?`<div class="next">${esc(next)}</div>`:''}
     ${a.startDate&&a.startDate.year?`<div class="meta">Début : ${esc(fmtD(a.startDate))}</div>`:''}
     <div class="genres">${a.genres.map(g=>`<span>${esc(G[g]||g)}</span>`).join('')}</div></div></div>
     <p class="desc">${esc(desc)}</p>
-    <div class="play"><h3>▶ Regarder ici (épisodes gratuits officiels)</h3><div id="wbox"></div></div>
+    ${M?'':'<div class="play"><h3>▶ Regarder ici (épisodes gratuits officiels)</h3><div id="wbox"></div></div>'}
     <div class="watch">
-      <h3>Où regarder (officiel)</h3>
+      <h3>${M?'Où lire (officiel)':'Où regarder (officiel)'}</h3>
       ${st.length?st.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.site)}${l.language?' ('+esc(l.language)+')':''}</a>`).join(''):'<p class="meta">Aucune plateforme référencée pour ce titre.</p>'}
       <h3>Chercher sur</h3>
-      <a class="alt" target="_blank" href="https://www.crunchyroll.com/fr/search?q=${enc}">Crunchyroll</a>
+      ${M?`<a class="alt" target="_blank" href="https://mangaplus.shueisha.co.jp/manga_list/all">MANGA Plus</a>
+      <a class="alt" target="_blank" href="https://www.izneo.com/fr/search?q=${enc}">Izneo</a>
+      <a class="alt" target="_blank" href="https://www.amazon.fr/s?k=${enc}+manga">Kindle / Amazon</a>
+      <a class="alt" target="_blank" href="https://www.google.com/search?q=${enc}+manga+lire+légalement">Autres sites légaux</a>`:`<a class="alt" target="_blank" href="https://www.crunchyroll.com/fr/search?q=${enc}">Crunchyroll</a>
       <a class="alt" target="_blank" href="https://animationdigitalnetwork.com/video?q=${enc}">ADN</a>
       <a class="alt" target="_blank" href="https://www.netflix.com/search?q=${enc}">Netflix</a>
       <a class="alt" target="_blank" href="https://www.primevideo.com/search/ref=atv_nb_sug?phrase=${enc}">Prime Video</a>
-      <a class="alt" target="_blank" href="https://www.youtube.com/results?search_query=${enc}+Muse+Asia+OR+Ani-One">YouTube officiel</a>
+      <a class="alt" target="_blank" href="https://www.youtube.com/results?search_query=${enc}+Muse+Asia+OR+Ani-One">YouTube officiel</a>`}
     </div>
     <div class="foot"><button class="ghost" onclick="toggleFav(${a.id})">${fav?'♥ Retirer de ma liste':'♡ Ajouter à ma liste'}</button><button class="ghost" onclick="dlg.close()">Fermer</button></div>`;
-  dlg.showModal();curA=a;findEps(a);
+  dlg.showModal();curA=a;if(!M)findEps(a);
 }
 
 /* ===== Lecteur ===== */
@@ -331,6 +344,40 @@ genre.onchange=format.onchange=sort.onchange=()=>load(true);
 more.onclick=()=>load();
 tabs.onclick=e=>{const b=e.target.closest('.tab');if(!b)return;mode=b.dataset.m;
   tabs.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));load(true)};
+function showReader(){grid.className='';grid.innerHTML='';more.style.display='none';msg.textContent='';
+  grid.innerHTML=`<div class="note"><h3>📖 Lire tes scans</h3><p class="meta">Ouvre un fichier que tu possèdes : CBZ/ZIP, PDF ou des images (plusieurs à la fois). Rien n'est envoyé en ligne.</p><input type="file" id="rf" accept=".cbz,.zip,.pdf,image/*" multiple></div>`;
+  document.getElementById('rf').onchange=e=>openFiles([...e.target.files])}
+const lib=src=>new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>ko(new Error('chargement impossible'));document.head.appendChild(s)});
+const nat=(a,b)=>a.localeCompare(b,undefined,{numeric:true});
+let rdUrls=[];
+async function openFiles(fs){
+  if(!fs.length)return;
+  rd.classList.add('on');rdT.textContent=fs.length>1?fs.length+' fichiers':fs[0].name;rdP.innerHTML='<p class="msg">Chargement…</p>';
+  const urls=[];
+  try{
+    for(const f of fs.sort((a,b)=>nat(a.name,b.name))){
+      if(/\.(cbz|zip)$/i.test(f.name)){
+        if(!window.JSZip)await lib('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+        const z=await JSZip.loadAsync(f);
+        const names=Object.keys(z.files).filter(n=>!z.files[n].dir&&/\.(jpe?g|png|webp|gif)$/i.test(n)).sort(nat);
+        for(const n of names)urls.push(URL.createObjectURL(await z.files[n].async('blob')));
+      }else if(/\.pdf$/i.test(f.name)){
+        if(!window.pdfjsLib){await lib('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'}
+        const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
+        for(let i=1;i<=pdf.numPages;i++){
+          rdP.innerHTML=`<p class="msg">Page ${i} / ${pdf.numPages}…</p>`;
+          const pg=await pdf.getPage(i),vp=pg.getViewport({scale:2}),c=document.createElement('canvas');
+          c.width=vp.width;c.height=vp.height;await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+          urls.push(await new Promise(r=>c.toBlob(b=>r(URL.createObjectURL(b)),'image/jpeg',.85)));
+        }
+      }else if(f.type.startsWith('image/'))urls.push(URL.createObjectURL(f));
+    }
+    rdUrls=urls;
+    rdP.innerHTML=urls.length?urls.map(u=>`<img src="${u}" alt="" loading="lazy">`).join(''):'<p class="msg">Aucune page trouvée dans ce fichier.</p>';
+    rdP.scrollTop=0;
+  }catch(e){rdP.innerHTML=`<p class="msg">Erreur : ${esc(e.message)}</p>`}
+}
+rdX.onclick=()=>{rd.classList.remove('on');rdP.innerHTML='';rdUrls.forEach(u=>URL.revokeObjectURL(u));rdUrls=[]};
 dlg.onclick=e=>{if(e.target===dlg)dlg.close()};
 load(true);
 </script>
