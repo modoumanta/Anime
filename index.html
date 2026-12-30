@@ -91,6 +91,7 @@ dialog::backdrop{background:#000c}
     <button class="tab" data-m="plan">Planning de la semaine</button>
     <button class="tab" data-m="soon">Bientôt</button>
     <button class="tab" data-m="manga">Mangas</button>
+    <button class="tab" data-m="live">🎬 Films & séries</button>
     <button class="tab" data-m="read">📖 Lire un scan</button>
     <button class="tab" data-m="fav">♥ Ma liste</button>
   </nav>
@@ -152,6 +153,7 @@ async function gql(query,variables){
 async function load(reset){
   if(loading)return;
   if(mode==='read')return showReader();
+  if(mode==='live')return loadLive();
   if(mode==='plan')return loadPlan();
   loading=true;
   if(reset){page=1;items=[];grid.innerHTML='';grid.className='grid'}
@@ -378,6 +380,66 @@ async function openFiles(fs){
   }catch(e){rdP.innerHTML=`<p class="msg">Erreur : ${esc(e.message)}</p>`}
 }
 rdX.onclick=()=>{rd.classList.remove('on');rdP.innerHTML='';rdUrls.forEach(u=>URL.revokeObjectURL(u));rdUrls=[]};
+
+/* ===== Films & séries (TVmaze + iTunes) ===== */
+const TVM='https://api.tvmaze.com';let live=[];
+const jsonp=url=>new Promise((ok,ko)=>{const cb='cb'+Math.random().toString(36).slice(2),s=document.createElement('script');
+  window[cb]=d=>{ok(d);delete window[cb];s.remove()};s.onerror=()=>{ko(new Error('iTunes indisponible'));s.remove()};
+  s.src=url+'&callback='+cb;document.head.appendChild(s);setTimeout(()=>ko(new Error('délai dépassé')),10000)});
+const getJ=u=>fetch(u).then(r=>r.json());
+async function loadLive(){
+  loading=true;grid.className='';grid.innerHTML='';more.style.display='none';msg.textContent='Chargement…';live=[];
+  const s=q.value.trim();let html='';
+  try{
+    if(s){
+      const[sh,mv]=await Promise.all([getJ(TVM+'/search/shows?q='+encodeURIComponent(s)).catch(()=>[]),
+        jsonp('https://itunes.apple.com/search?media=movie&entity=movie&country=fr&lang=fr_fr&limit=24&term='+encodeURIComponent(s)).then(d=>d.results||[]).catch(()=>[])]);
+      html=sec('Séries',sh.map(x=>lvS(x.show)))+sec('Films',mv.map(lvM));
+    }else{
+      const d=new Date(),day=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+      const[fr,web]=await Promise.all([getJ(`${TVM}/schedule?country=FR&date=${day}`).catch(()=>[]),getJ(`${TVM}/schedule/web?date=${day}`).catch(()=>[])]);
+      const seen=new Set(),pick=a=>a.filter(e=>{const x=e.show||e._embedded?.show;if(!x||seen.has(x.id))return false;seen.add(x.id);return true});
+      html='<p class="meta" style="margin-bottom:10px">Cherche une série ou un film avec la barre de recherche.</p>'
+        +sec('Ce soir à la télé (France)',pick(fr).map(e=>lvS(e.show,`${e.airtime} · ${e.show.network?.name||''}`)))
+        +sec("Nouveaux épisodes en streaming aujourd'hui",pick(web).slice(0,40).map(e=>{const x=e._embedded.show;return lvS(x,`S${e.season}E${e.number} · ${x.webChannel?.name||''}`)}));
+    }
+    grid.innerHTML=html;msg.textContent=live.length?'':'Aucun résultat.';
+  }catch(e){msg.textContent='Erreur : '+e.message}
+  loading=false;
+}
+const sec=(t,c)=>c.length?`<h2 class="day">${t}</h2><div class="grid">${c.join('')}</div>`:'';
+function lvS(x,n){live.push({k:'s',d:x});return lcard(live.length-1,x.image?.medium,x.name,'Série',`${(x.premiered||'').slice(0,4)}${x.rating?.average?' · ★ '+x.rating.average:''}`,n)}
+function lvM(m){live.push({k:'m',d:m});return lcard(live.length-1,(m.artworkUrl100||'').replace('100x100','400x400'),m.trackName,'Film',`${(m.releaseDate||'').slice(0,4)} · ${m.primaryGenreName||''}`)}
+const lcard=(i,img,t,b,s,n)=>`<div class="card" onclick="openL(${i})"><span class="badge">${b}</span><img loading="lazy" src="${esc(img||'')}" alt=""><div class="t">${esc(t)}</div><div class="s">${esc(s)}</div>${n?`<div class="n">${esc(n)}</div>`:''}</div>`;
+const LS={Running:'En cours',Ended:'Terminée','To Be Determined':'Indéterminé','In Development':'En développement'};
+async function openL(i){
+  const it=live[i];let h,t;
+  if(it.k==='s'){
+    let x=it.d;try{x=await getJ(`${TVM}/shows/${x.id}?embed[]=seasons&embed[]=nextepisode`)}catch(e){}
+    t=x.name;const se=x._embedded?.seasons||[],nx=x._embedded?.nextepisode;
+    h=`<div class="dh"><img src="${esc(x.image?.medium||'')}" alt=""><div><h2>${esc(t)}</h2>
+    <div class="meta">Série · ${esc(LS[x.status]||x.status||'')}${x.premiered?' · depuis '+x.premiered.slice(0,4):''}${x.rating?.average?' · ★ '+x.rating.average:''}</div>
+    <div class="meta">${esc(x.network?.name||x.webChannel?.name||'')}${se.length?' · '+se.length+' saisons':''}</div>
+    ${nx?`<div class="next">Prochain épisode (S${nx.season}E${nx.number}) : ${esc(new Date(nx.airstamp).toLocaleString('fr-FR',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))}</div>`:''}
+    <div class="genres">${(x.genres||[]).map(g=>`<span>${esc(g)}</span>`).join('')}</div></div></div>
+    <p class="desc">${esc((x.summary||'Pas de résumé.').replace(/<[^>]+>/g,''))}</p>
+    ${se.length?`<div class="watch"><h3>Saisons</h3><p class="meta">${se.map(s=>esc(`Saison ${s.number}${s.episodeOrder?' : '+s.episodeOrder+' ép.':''}${s.premiereDate?' ('+s.premiereDate.slice(0,4)+')':''}`)).join('<br>')}</p></div>`:''}`;
+  }else{const m=it.d;t=m.trackName;
+    h=`<div class="dh"><img src="${esc((m.artworkUrl100||'').replace('100x100','400x400'))}" alt=""><div><h2>${esc(t)}</h2>
+    <div class="meta">Film · ${esc(m.primaryGenreName||'')}${m.releaseDate?' · '+new Date(m.releaseDate).getFullYear():''}${m.trackTimeMillis?' · '+Math.round(m.trackTimeMillis/60000)+' min':''}</div>
+    ${m.artistName?`<div class="meta">Réalisation : ${esc(m.artistName)}</div>`:''}</div></div>
+    <p class="desc">${esc(m.longDescription||m.shortDescription||'Pas de résumé.')}</p>`}
+  const e=encodeURIComponent(t);
+  h+=`<div class="watch"><h3>Où regarder</h3>
+    <a target="_blank" href="https://www.justwatch.com/fr/recherche?q=${e}">Toutes les plateformes</a>
+    <a class="alt" target="_blank" href="https://www.netflix.com/search?q=${e}">Netflix</a>
+    <a class="alt" target="_blank" href="https://www.primevideo.com/search/ref=atv_nb_sug?phrase=${e}">Prime Video</a>
+    <a class="alt" target="_blank" href="https://www.disneyplus.com/fr-fr/search?q=${e}">Disney+</a>
+    <a class="alt" target="_blank" href="https://www.canalplus.com/recherche/?q=${e}">Canal+</a>
+    ${it.k==='m'&&it.d.trackViewUrl?`<a class="alt" target="_blank" href="${esc(it.d.trackViewUrl)}">Apple TV</a>`:''}</div>
+    <div class="foot"><span></span><button class="ghost" onclick="dlg.close()">Fermer</button></div>`;
+  dlg.innerHTML=h;dlg.showModal();
+}
 dlg.onclick=e=>{if(e.target===dlg)dlg.close()};
 load(true);
 </script>
