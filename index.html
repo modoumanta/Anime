@@ -387,23 +387,42 @@ const jsonp=url=>new Promise((ok,ko)=>{const cb='cb'+Math.random().toString(36).
   window[cb]=d=>{ok(d);delete window[cb];s.remove()};s.onerror=()=>{ko(new Error('iTunes indisponible'));s.remove()};
   s.src=url+'&callback='+cb;document.head.appendChild(s);setTimeout(()=>ko(new Error('délai dépassé')),10000)});
 const getJ=u=>fetch(u).then(r=>r.json());
+const MC=[['','Récents'],['Action','Action'],['Comedy','Comédie'],['Drama','Drame'],['Horror','Horreur'],['Thriller','Thriller'],['Sci-Fi & Fantasy','Science-fiction'],['Romance','Romance'],['Kids & Family','Famille'],['Documentary','Documentaire'],['Anime','Animation']];
+let mCat='',mList=[],mShown=0,sPage=0;
+const itunes=p=>jsonp('https://itunes.apple.com/search?media=movie&entity=movie&country=fr&lang=fr_fr&limit=200&'+p).then(d=>d.results||[]).catch(()=>[]);
+function moreMovies(){const el=document.getElementById('mv');if(!el)return;
+  el.insertAdjacentHTML('beforeend',mList.slice(mShown,mShown+30).map(lvM).join(''));mShown+=30;
+  document.getElementById('mvMore').style.display=mShown<mList.length?'block':'none'}
+async function moreShows(){const btn=document.getElementById('spMore');btn.textContent='Chargement…';
+  try{const l=(await getJ(`${TVM}/shows?page=${sPage}`)).filter(x=>x.image).sort((x,y)=>(y.weight||0)-(x.weight||0)).slice(0,40);
+    document.getElementById('sp').insertAdjacentHTML('beforeend',l.map(x=>lvS(x)).join(''));sPage++}catch(e){}
+  btn.textContent='Voir plus de séries'}
+function setCat(c){mCat=c;loadLive()}
 async function loadLive(){
-  loading=true;grid.className='';grid.innerHTML='';more.style.display='none';msg.textContent='Chargement…';live=[];
-  const s=q.value.trim();let html='';
+  loading=true;grid.className='';grid.innerHTML='';more.style.display='none';msg.textContent='Chargement…';live=[];mShown=0;
+  const s=q.value.trim(),y=new Date().getFullYear();let html='';
   try{
     if(s){
-      const[sh,mv]=await Promise.all([getJ(TVM+'/search/shows?q='+encodeURIComponent(s)).catch(()=>[]),
-        jsonp('https://itunes.apple.com/search?media=movie&entity=movie&country=fr&lang=fr_fr&limit=24&term='+encodeURIComponent(s)).then(d=>d.results||[]).catch(()=>[])]);
-      html=sec('Séries',sh.map(x=>lvS(x.show)))+sec('Films',mv.map(lvM));
+      const[sh,mv]=await Promise.all([getJ(TVM+'/search/shows?q='+encodeURIComponent(s)).catch(()=>[]),itunes('term='+encodeURIComponent(s))]);
+      mList=mv;html=sec('Séries',sh.map(x=>lvS(x.show)));
+      if(mv.length)html+=`<h2 class="day">Films</h2><div class="grid" id="mv"></div><button id="mvMore" class="ghost" style="display:block;margin:16px auto" onclick="moreMovies()">Voir plus de films</button>`;
+      grid.innerHTML=html;moreMovies();
     }else{
-      const d=new Date(),day=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+      const d=new Date(),day=`${y}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+      let mv=mCat?await itunes('attribute=genreIndex&term='+encodeURIComponent(mCat)):[...await itunes('attribute=releaseYearTerm&term='+y),...await itunes('attribute=releaseYearTerm&term='+(y-1))];
+      if(mCat&&!mv.length)mv=await itunes('term='+encodeURIComponent(mCat));
+      const ids=new Set();mList=mv.filter(m=>!ids.has(m.trackId)&&ids.add(m.trackId)).sort((a,b)=>(b.releaseDate||'').localeCompare(a.releaseDate||''));
       const[fr,web]=await Promise.all([getJ(`${TVM}/schedule?country=FR&date=${day}`).catch(()=>[]),getJ(`${TVM}/schedule/web?date=${day}`).catch(()=>[])]);
       const seen=new Set(),pick=a=>a.filter(e=>{const x=e.show||e._embedded?.show;if(!x||seen.has(x.id))return false;seen.add(x.id);return true});
-      html='<p class="meta" style="margin-bottom:10px">Cherche une série ou un film avec la barre de recherche.</p>'
+      html=`<div class="cr" style="margin-bottom:6px">${MC.map(([k,l])=>`<button class="tab${k===mCat?' on':''}" onclick="setCat('${k}')">${l}</button>`).join('')}</div>
+        <h2 class="day">Films ${mCat?'— '+MC.find(c=>c[0]===mCat)[1]:'récents'}</h2><div class="grid" id="mv"></div>
+        <button id="mvMore" class="ghost" style="display:block;margin:16px auto" onclick="moreMovies()">Voir plus de films</button>`
         +sec('Ce soir à la télé (France)',pick(fr).map(e=>lvS(e.show,`${e.airtime} · ${e.show.network?.name||''}`)))
-        +sec("Nouveaux épisodes en streaming aujourd'hui",pick(web).slice(0,40).map(e=>{const x=e._embedded.show;return lvS(x,`S${e.season}E${e.number} · ${x.webChannel?.name||''}`)}));
+        +sec("Nouveaux épisodes en streaming aujourd'hui",pick(web).slice(0,30).map(e=>{const x=e._embedded.show;return lvS(x,`S${e.season}E${e.number} · ${x.webChannel?.name||''}`)}))
+        +`<h2 class="day">Séries populaires</h2><div class="grid" id="sp"></div><button id="spMore" class="ghost" style="display:block;margin:16px auto" onclick="moreShows()">Voir plus de séries</button>`;
+      grid.innerHTML=html;moreMovies();sPage=0;moreShows();
     }
-    grid.innerHTML=html;msg.textContent=live.length?'':'Aucun résultat.';
+    msg.textContent=live.length||mList.length?'':'Aucun résultat.';
   }catch(e){msg.textContent='Erreur : '+e.message}
   loading=false;
 }
